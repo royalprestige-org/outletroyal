@@ -1,4 +1,5 @@
-import {checkoutQuote,outletActive,partitionCart,roundMoney} from '@/lib/outlet';
+import {checkoutQuote,partitionCart,roundMoney} from '@/lib/outlet';
+import {getOutletSettings} from '@/lib/outlet-settings';
 import {db,seedIfEmpty} from '@/lib/catalog-db';
 import {additionalEligible,cartBase,giftEligible,type Payment,type PriceItem} from '@/lib/pricing';
 
@@ -7,7 +8,8 @@ export async function calculatePublicQuote(input:QuoteRequest){
  if(!Array.isArray(input.items)||!input.items.length||input.items.length>60||!['cash','card','finance'].includes(input.payment))throw new Error('Revisa tu selección y forma de pago.');
  if(input.purchaseMode!==undefined&&!['normal','outlet'].includes(input.purchaseMode))throw new Error('Revisa la modalidad de compra.');
  await seedIfEmpty();const database=db();
- const [products,offers,relations,suggestions]=await Promise.all([
+ const [settings,products,offers,relations,suggestions]=await Promise.all([
+  getOutletSettings(),
   database.prepare('SELECT id,name,base_price,is_kitchen_set,is_gift_eligible FROM public.products').all<{id:string;name:string;base_price:number;is_kitchen_set:boolean;is_gift_eligible:boolean}>(),
   database.prepare('SELECT id,name,special_price FROM public.offers WHERE active=true').all<{id:string;name:string;special_price:number}>(),
   database.prepare('SELECT product_id,related_product_id FROM public.product_relations ORDER BY product_id,position').all<{product_id:string;related_product_id:string}>(),
@@ -44,8 +46,9 @@ export async function calculatePublicQuote(input:QuoteRequest){
   const basePrice=p?.base_price??o!.special_price;
   lines.push({id,basePrice,quantity});selected.push({productId:id,name:p?.name??o!.name,quantity,basePrice});
  }
- const {normal,outlet}=partitionCart(lines,outletActive()&&input.purchaseMode!=='normal'),hasOutlet=outlet.length>0;
- if(input.purchaseMode==='outlet'&&normal.length)throw new Error('Un artículo relacionado no participa en Outlet. Cambia a Compra regular o elige otro artículo.');
+ if(input.purchaseMode==='outlet'&&!settings.active)throw new Error('La promoción Outlet no está disponible actualmente. Elige Compra Tradicional.');
+ const {normal,outlet}=partitionCart(lines,{...settings,active:settings.active&&input.purchaseMode==='outlet'}),hasOutlet=outlet.length>0;
+ if(input.purchaseMode==='outlet'&&normal.length)throw new Error('Un artículo relacionado no participa en Outlet. Cambia a Compra Tradicional o elige otro artículo.');
  if(typeof input.expectedOutlet==='boolean'&&input.expectedOutlet!==hasOutlet)throw new Error('La promoción cambió. Actualiza el catálogo y revisa la forma de pago.');
  if(hasOutlet ? input.payment==='finance'||input.months!==0 : input.payment==='card'&&![3,6,12].includes(input.months)||input.payment==='finance'&&![12,18,24].includes(input.months))throw new Error('Revisa la forma de pago: Outlet acepta contado o tarjeta en un solo pago.');
  // Solo los artículos elegidos directamente definen los regalos sugeridos.
